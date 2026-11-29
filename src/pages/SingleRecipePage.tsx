@@ -342,14 +342,14 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
       if (sessionError) throw sessionError
       if (!sessionData.session?.access_token) throw new Error('Please sign in to update a recipe.')
 
-      const endpoint = `${SUPABASE_FUNCTION_ROOT}/index-recipe/freeform-text/${encodeURIComponent(recipeMeta.slug)}?storageFile=${encodeURIComponent('recipes.json')}`
+      const endpoint = `${SUPABASE_FUNCTION_ROOT}/index-recipe/freeform-text/${encodeURIComponent(recipeMeta.slug)}`
       const response = await fetch(endpoint, {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${sessionData.session.access_token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ text: trimmedText, storageFile: 'recipes.json' }),
+        body: JSON.stringify({ text: trimmedText }),
       })
 
       const json = await response.json().catch(() => null)
@@ -360,6 +360,10 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
       const updatedRecipe = normalizeStoredRecipe(json?.recipe ?? recipe ?? {})
       setRecipe(updatedRecipe)
       setEditValues(buildEditValues(updatedRecipe))
+      if (typeof json?.slug === 'string') {
+        setRecipeMeta({ id: recipeMeta.id, slug: json.slug })
+        navigate(`/recipe/${encodeURIComponent(json.slug)}`, { replace: true })
+      }
       setDescribeMode(false)
       setDescribeText('')
       setSaveState({ type: 'success', message: 'Recipe updated from your directions.' })
