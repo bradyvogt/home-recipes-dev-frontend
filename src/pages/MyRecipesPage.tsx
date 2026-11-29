@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { durationInMinutes, normalizeStoredRecipe } from '../lib/recipeSchema'
+import { durationInMinutes, normalizeStoredRecipe, recipeIngredientRaw } from '../lib/recipeSchema'
 import { createPath, Link } from 'react-router-dom'
 import { Toast } from '../components/Toast'
 
@@ -47,7 +47,7 @@ const normalizeRecipe = (record: RecipeRecord): RecipeView => {
     description: data.description ?? '',
     servings: data.recipeYield,
     totalMinutes: durationInMinutes(data.prepTime) + durationInMinutes(data.cookTime),
-    ingredients: data.recipeIngredient,
+    ingredients: data.recipeIngredient.map(recipeIngredientRaw),
     instructions: data.recipeInstructions,
     categories: data.recipeCategory ? [data.recipeCategory] : [],
   }

@@ -1,8 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { durationFromMinutes, durationInMinutes, normalizeStoredRecipe, RecipeCategorySchema, RecipeSchema, type Recipe } from '../lib/recipeSchema'
-import { useNavigate } from 'react-router-dom'
+import {
+  durationFromMinutes,
+  durationInMinutes,
+  normalizeStoredRecipe,
+  preserveIngredientMappings,
+  recipeIngredientCoreName,
+  recipeIngredientRaw,
+  RecipeCategorySchema,
+  RecipeSchema,
+  type Recipe,
+} from '../lib/recipeSchema'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Toast } from '../components/Toast'
+import { indexRecipeIngredients } from '../lib/ingredientIndex'
 
 type RecipeRecord = {
   id: string
@@ -66,6 +77,7 @@ const asStringArray = (value: unknown): string[] => {
       .map((item) => {
         if (typeof item === 'string') return item
         if (item && typeof item === 'object') {
+          if ('raw' in item && typeof item.raw === 'string') return item.raw
           if ('text' in item && typeof item.text === 'string') return item.text
           if ('name' in item && typeof item.name === 'string') return item.name
         }
@@ -91,6 +103,7 @@ const normalizeListText = (value: unknown): string => {
       .map((item) => {
         if (typeof item === 'string') return item
         if (item && typeof item === 'object') {
+          if ('raw' in item && typeof item.raw === 'string') return item.raw
           if ('text' in item && typeof item.text === 'string') return item.text
           if ('name' in item && typeof item.name === 'string') return item.name
         }
@@ -127,6 +140,7 @@ const buildEditValues = (recipe: Recipe): EditValues => ({
 
 export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [recipe, setRecipe] = useState<Recipe | null>(null)
   const [recipeMeta, setRecipeMeta] = useState<Pick<RecipeRecord, 'id' | 'slug'> | null>(null)
   const [isHouseholdRecipe, setIsHouseholdRecipe] = useState(false)
@@ -146,12 +160,18 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
     recipeIngredient: '',
     recipeInstructions: '',
   })
-  const [saveState, setSaveState] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+  const [saveState, setSaveState] = useState<{ type: 'success' | 'error'; message: string } | null>(() => {
+    const state = location.state as { indexingWarning?: unknown } | null
+    return typeof state?.indexingWarning === 'string'
+      ? { type: 'error', message: `Recipe saved, but ingredient indexing failed: ${state.indexingWarning}` }
+      : null
+  })
   const [isSaving, setIsSaving] = useState(false)
   const [describeText, setDescribeText] = useState('')
   const [describeSaving, setDescribeSaving] = useState(false)
   const [isIngredientCopyMenuOpen, setIsIngredientCopyMenuOpen] = useState(false)
   const [isAddingIngredientsToList, setIsAddingIngredientsToList] = useState(false)
+  const [isIndexingIngredients, setIsIndexingIngredients] = useState(false)
 
   useEffect(() => {
     let isMounted = true
@@ -261,12 +281,36 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
       if (householdError) throw householdError
       if (!householdId) throw new Error('Join or create a household before adding ingredients to its grocery list.')
 
+      let ingredients = recipe?.recipeIngredient ?? []
+      if (ingredients.some((ingredient) => !recipeIngredientCoreName(ingredient)) && recipeMeta) {
+        try {
+          const indexed = await indexRecipeIngredients(recipeMeta.id)
+          ingredients = normalizeStoredRecipe({ ...recipe, recipeIngredient: indexed.recipeIngredient }).recipeIngredient
+          setRecipe((current) => current
+            ? normalizeStoredRecipe({ ...current, recipeIngredient: indexed.recipeIngredient })
+            : current)
+        } catch (indexError) {
+          setSaveState({
+            type: 'error',
+            message: indexError instanceof Error
+              ? `Ingredients will be added without aisle sorting: ${indexError.message}`
+              : 'Ingredients will be added without aisle sorting.',
+          })
+        }
+      }
+
       const { error } = await supabase
         .from('grocery_items')
-        .insert(recipeIngredients.map((name) => ({ household_id: householdId, name })))
+        .insert(ingredients.map((ingredient) => ({
+          household_id: householdId,
+          name: recipeIngredientRaw(ingredient),
+          core_name: recipeIngredientCoreName(ingredient),
+        })))
 
       if (error) throw error
-      setSaveState({ type: 'success', message: 'Ingredients added to your grocery list.' })
+      setSaveState((current) => current?.type === 'error'
+        ? { ...current, message: `${current.message} They were added to your grocery list.` }
+        : { type: 'success', message: 'Ingredients added to your grocery list.' })
     } catch (addError) {
       setSaveState({
         type: 'error',
@@ -274,6 +318,31 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
       })
     } finally {
       setIsAddingIngredientsToList(false)
+    }
+  }
+
+  const handleIndexIngredients = async (force = true) => {
+    if (!recipeMeta) return
+    setIsIndexingIngredients(true)
+    setSaveState(null)
+    try {
+      const indexed = await indexRecipeIngredients(recipeMeta.id, force)
+      const updatedRecipe = normalizeStoredRecipe({ ...recipe, recipeIngredient: indexed.recipeIngredient })
+      setRecipe(updatedRecipe)
+      setEditValues(buildEditValues(updatedRecipe))
+      setSaveState({
+        type: 'success',
+        message: indexed.indexed
+          ? 'Ingredients indexed and aisle mappings saved.'
+          : 'All ingredients already have aisle mappings.',
+      })
+    } catch (indexError) {
+      setSaveState({
+        type: 'error',
+        message: indexError instanceof Error ? indexError.message : 'Unable to index recipe ingredients.',
+      })
+    } finally {
+      setIsIndexingIngredients(false)
     }
   }
 
@@ -302,7 +371,13 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
       if (!validation.success) {
         throw new Error(validation.error.issues.map((issue) => `${issue.path.join('.') || 'Recipe'}: ${issue.message}`).join(' '))
       }
-      const payload = validation.data
+      const payload = {
+        ...validation.data,
+        recipeIngredient: preserveIngredientMappings(
+          recipe?.recipeIngredient ?? [],
+          validation.data.recipeIngredient.map(recipeIngredientRaw),
+        ),
+      }
 
       const { data: updatedRecord, error: updateError } = await supabase
         .from('recipes')
@@ -313,13 +388,23 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
 
       if (updateError) throw updateError
 
-      const updatedRecipe = normalizeStoredRecipe(updatedRecord.recipe_data)
+      let updatedRecipe = normalizeStoredRecipe(updatedRecord.recipe_data)
+      let indexingMessage = 'Recipe updated successfully.'
+      try {
+        const indexed = await indexRecipeIngredients(updatedRecord.id)
+        updatedRecipe = normalizeStoredRecipe({ ...updatedRecord.recipe_data, recipeIngredient: indexed.recipeIngredient })
+      } catch {
+        indexingMessage = 'Recipe saved, but ingredient indexing failed. Use Re-index Ingredients to retry.'
+      }
       setRecipeMeta({ id: updatedRecord.id, slug: updatedRecord.slug })
       setRecipe(updatedRecipe)
       setEditValues(buildEditValues(updatedRecipe))
       navigate(`/recipe/${encodeURIComponent(updatedRecord.slug)}`, { replace: true })
       setEditMode(false)
-      setSaveState({ type: 'success', message: 'Recipe updated successfully.' })
+      setSaveState({
+        type: indexingMessage.startsWith('Recipe saved') ? 'error' : 'success',
+        message: indexingMessage,
+      })
     } catch (saveError) {
       setSaveState({ type: 'error', message: saveError instanceof Error ? saveError.message : 'Unable to save the recipe edit.' })
     } finally {
@@ -357,7 +442,22 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
         throw new Error(json?.error ?? 'Unable to apply the freeform recipe update.')
       }
 
-      const updatedRecipe = normalizeStoredRecipe(json?.recipe ?? recipe ?? {})
+      const describedRecipe = json?.recipe ?? recipe ?? {}
+      const recipeWithMappings = {
+        ...describedRecipe,
+        recipeIngredient: preserveIngredientMappings(
+          recipe?.recipeIngredient ?? [],
+          asStringArray(describedRecipe.recipeIngredient ?? []).filter(Boolean),
+        ),
+      }
+      let updatedRecipe = normalizeStoredRecipe(recipeWithMappings)
+      let indexingMessage = 'Recipe updated from your directions.'
+      try {
+        const indexed = await indexRecipeIngredients(recipeMeta.id)
+        updatedRecipe = normalizeStoredRecipe({ ...recipeWithMappings, recipeIngredient: indexed.recipeIngredient })
+      } catch {
+        indexingMessage = 'Recipe saved, but ingredient indexing failed. Use Re-index Ingredients to retry.'
+      }
       setRecipe(updatedRecipe)
       setEditValues(buildEditValues(updatedRecipe))
       if (typeof json?.slug === 'string') {
@@ -366,7 +466,10 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
       }
       setDescribeMode(false)
       setDescribeText('')
-      setSaveState({ type: 'success', message: 'Recipe updated from your directions.' })
+      setSaveState({
+        type: indexingMessage.startsWith('Recipe saved') ? 'error' : 'success',
+        message: indexingMessage,
+      })
     } catch (describeError) {
       setSaveState({ type: 'error', message: describeError instanceof Error ? describeError.message : 'Unable to update the recipe from your directions.' })
     } finally {
@@ -430,6 +533,14 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
                 }}
               >
                 Edit
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void handleIndexIngredients(true)}
+                disabled={isIndexingIngredients}
+              >
+                {isIndexingIngredients ? 'Indexing…' : 'Re-index Ingredients'}
               </button>
               <button
                 type="button"

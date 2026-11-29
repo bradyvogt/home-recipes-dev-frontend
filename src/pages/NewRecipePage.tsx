@@ -2,13 +2,14 @@ import { useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { Toast } from '../components/Toast'
+import { indexRecipeIngredients } from '../lib/ingredientIndex'
 
 type RecipeMethod = 'url' | 'image' | 'describe'
 
 type NewRecipePageProps = {
   session: Awaited<ReturnType<typeof supabase.auth.getSession>>['data']['session'] | null
   onGoogleSignIn: () => Promise<void>
-  onRecipeAdded?: (slug: string) => void
+  onRecipeAdded?: (slug: string, indexingWarning?: string) => void
 }
 
 const SUPABASE_FUNCTION_ROOT = 'https://bpcvnedueofvttcvnvel.supabase.co/functions/v1'
@@ -16,6 +17,11 @@ const SUPABASE_FUNCTION_ROOT = 'https://bpcvnedueofvttcvnvel.supabase.co/functio
 type FeedbackState = {
   type: 'success' | 'error'
   message: string
+}
+
+type RecipeImportResult = {
+  recipeId?: string
+  recipe?: { name?: string }
 }
 
 export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRecipePageProps) {
@@ -26,17 +32,23 @@ export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRec
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [feedback, setFeedback] = useState<FeedbackState | null>(null)
 
-  const getNewestRecipeSlug = async (name: string): Promise<string | null> => {
+  const getNewestRecipeSlug = async (name: string, recipeId?: string): Promise<string | null> => {
     const trimmedName = name.trim()
     if (!trimmedName) return null
 
-    const { data, error } = await supabase
+    let query = supabase
       .from('recipes')
       .select('slug')
-      .eq('recipe_name', trimmedName)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    if (recipeId) {
+      query = query.eq('id', recipeId)
+    } else {
+      query = query
+        .eq('recipe_name', trimmedName)
+        .order('created_at', { ascending: false })
+        .limit(1)
+    }
+
+    const { data, error } = await query.maybeSingle()
 
     if (error) {
       console.warn('Unable to resolve the saved recipe slug.', error)
@@ -44,6 +56,35 @@ export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRec
     }
 
     return data?.slug ?? null
+  }
+
+  const finishRecipeAdd = async (data: RecipeImportResult, fallbackMessage: string) => {
+    let indexingWarning: string | undefined
+    if (typeof data?.recipeId === 'string') {
+      try {
+        await indexRecipeIngredients(data.recipeId)
+      } catch (error) {
+        indexingWarning = error instanceof Error ? error.message : 'Ingredient indexing failed.'
+      }
+    } else {
+      indexingWarning = 'The recipe was saved, but its ingredients could not be indexed yet.'
+    }
+
+    const recipeName = typeof data.recipe?.name === 'string' ? data.recipe.name : ''
+    const slug = recipeName ? await getNewestRecipeSlug(recipeName, data.recipeId) : null
+    if (slug && onRecipeAdded) {
+      onRecipeAdded(slug, indexingWarning)
+      return
+    }
+
+    if (indexingWarning) {
+      setFeedback({ type: 'error', message: `Recipe saved, but ingredient indexing failed: ${indexingWarning}` })
+    } else {
+      setFeedback({
+        type: 'success',
+        message: recipeName ? `Recipe added and ingredients indexed: ${recipeName}` : fallbackMessage,
+      })
+    }
   }
 
   const methodOptions: { key: RecipeMethod; label: string; description: string }[] = [
@@ -82,7 +123,19 @@ export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRec
     })
 
     if (response.ok) {
-      return await response.json()
+      const payload: unknown = await response.json()
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('Recipe import returned an invalid response.')
+      }
+
+      const record = payload as Record<string, unknown>
+      const recipe = record.recipe && typeof record.recipe === 'object' && !Array.isArray(record.recipe)
+        ? record.recipe as Record<string, unknown>
+        : undefined
+      return {
+        recipeId: typeof record.recipeId === 'string' ? record.recipeId : undefined,
+        recipe: recipe ? { name: typeof recipe.name === 'string' ? recipe.name : undefined } : undefined,
+      } satisfies RecipeImportResult
     }
 
     const errorText = await response.text()
@@ -128,19 +181,7 @@ export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRec
 
         const headers = await getAuthHeaders('application/json')
         const data = await invokeRecipeImport('url', JSON.stringify({ url }), headers)
-
-        if (data?.recipe?.name) {
-          const slug = await getNewestRecipeSlug(data.recipe.name)
-          if (slug && onRecipeAdded) {
-            onRecipeAdded(slug)
-            return
-          }
-
-          setFeedback({ type: 'success', message: `Recipe added: ${data.recipe.name}` })
-        } else {
-          setFeedback({ type: 'success', message: 'Recipe added successfully.' })
-        }
-
+        await finishRecipeAdd(data, 'Recipe added successfully.')
         setUrl('')
       }
 
@@ -154,19 +195,7 @@ export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRec
 
         const headers = await getAuthHeaders()
         const data = await invokeRecipeImport('image', formData, headers)
-
-        if (data?.recipe?.name) {
-          const slug = await getNewestRecipeSlug(data.recipe.name)
-          if (slug && onRecipeAdded) {
-            onRecipeAdded(slug)
-            return
-          }
-
-          setFeedback({ type: 'success', message: `Recipe added: ${data.recipe.name}` })
-        } else {
-          setFeedback({ type: 'success', message: 'Recipe added successfully from your image.' })
-        }
-
+        await finishRecipeAdd(data, 'Recipe added successfully from your image.')
         setSelectedFiles([])
       }
 
@@ -177,19 +206,7 @@ export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRec
 
         const headers = await getAuthHeaders('application/json')
         const data = await invokeRecipeImport('describe', JSON.stringify({ text: description }), headers)
-
-        if (data?.recipe?.name) {
-          const slug = await getNewestRecipeSlug(data.recipe.name)
-          if (slug && onRecipeAdded) {
-            onRecipeAdded(slug)
-            return
-          }
-
-          setFeedback({ type: 'success', message: `Recipe added: ${data.recipe.name}` })
-        } else {
-          setFeedback({ type: 'success', message: 'Recipe added successfully from your description.' })
-        }
-
+        await finishRecipeAdd(data, 'Recipe added successfully from your description.')
         setDescription('')
       }
     } catch (error) {
@@ -306,7 +323,7 @@ export function NewRecipePage({ session, onGoogleSignIn, onRecipeAdded }: NewRec
 
           <div className="submit-row">
             <button type="submit" className="primary-button" disabled={isSubmitting}>
-              {isSubmitting ? 'Adding…' : 'Add recipe'}
+              {isSubmitting ? 'Adding and indexing…' : 'Add recipe'}
             </button>
           </div>
         </form>

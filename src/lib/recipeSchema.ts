@@ -3,6 +3,14 @@ import { z } from 'zod'
 export const RecipeCategorySchema = z.enum(['meal', 'side', 'dessert', 'drink'])
 export type RecipeCategory = z.infer<typeof RecipeCategorySchema>
 
+export const RecipeIngredientSchema = z.object({
+  raw: z.string(),
+  coreName: z.string().nullable().optional(),
+  derivedGrams: z.number().nullable().optional(),
+}).passthrough()
+export type RecipeIngredient = z.infer<typeof RecipeIngredientSchema>
+export type RecipeIngredientValue = string | RecipeIngredient
+
 export const RecipeSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
@@ -11,7 +19,7 @@ export const RecipeSchema = z.object({
   recipeYield: z.number().int(),
   prepTime: z.string(),
   cookTime: z.string(),
-  recipeIngredient: z.array(z.string()),
+  recipeIngredient: z.array(z.union([z.string(), RecipeIngredientSchema])),
   recipeInstructions: z.array(z.string()),
   recipeCategory: RecipeCategorySchema.optional(),
 })
@@ -87,6 +95,58 @@ const asTextArray = (value: unknown): string[] => {
   }).filter(Boolean)
 }
 
+const asRecipeIngredientArray = (value: unknown): RecipeIngredientValue[] => {
+  const values = Array.isArray(value) ? value : typeof value === 'string' ? [value] : []
+  const ingredients: RecipeIngredientValue[] = []
+  for (const item of values) {
+    if (typeof item === 'string') {
+      ingredients.push(item)
+      continue
+    }
+
+    const record = asRecord(item)
+    const raw = asText(record.raw ?? record.text ?? record.name)
+    if (!raw) continue
+    if (typeof record.raw !== 'string') {
+      ingredients.push(raw)
+      continue
+    }
+
+    ingredients.push({
+      ...record,
+      raw,
+      coreName: typeof record.coreName === 'string' ? record.coreName : null,
+      derivedGrams: typeof record.derivedGrams === 'number' ? record.derivedGrams : null,
+    } as RecipeIngredient)
+  }
+  return ingredients
+}
+
+export const recipeIngredientRaw = (ingredient: RecipeIngredientValue): string =>
+  typeof ingredient === 'string' ? ingredient : ingredient.raw
+
+export const recipeIngredientCoreName = (ingredient: RecipeIngredientValue): string | null =>
+  typeof ingredient === 'string' ? null : ingredient.coreName ?? null
+
+export function preserveIngredientMappings(
+  previous: RecipeIngredientValue[],
+  nextRawValues: string[],
+): RecipeIngredientValue[] {
+  const mappedByRaw = new Map<string, RecipeIngredient[]>()
+  for (const ingredient of previous) {
+    if (typeof ingredient === 'string' || !ingredient.coreName) continue
+    const matches = mappedByRaw.get(ingredient.raw) ?? []
+    matches.push(ingredient)
+    mappedByRaw.set(ingredient.raw, matches)
+  }
+
+  return nextRawValues.map((raw) => {
+    const matches = mappedByRaw.get(raw)
+    const existing = matches?.shift()
+    return existing ? { ...existing, raw } : raw
+  })
+}
+
 const toIsoDuration = (value: unknown): string => {
   if (typeof value === 'string' && /^P/i.test(value)) return value
   const numericValue = typeof value === 'number' ? value : Number.parseInt(asText(value), 10)
@@ -112,7 +172,7 @@ export function normalizeStoredRecipe(value: unknown): Recipe {
     recipeYield: Number.isFinite(parsedYield) ? parsedYield : 0,
     prepTime: toIsoDuration(firstDefined(record, 'prepTime', 'prep_time')),
     cookTime: toIsoDuration(firstDefined(record, 'cookTime', 'cook_time')),
-    recipeIngredient: asTextArray(record.recipeIngredient),
+    recipeIngredient: asRecipeIngredientArray(record.recipeIngredient),
     recipeInstructions: asTextArray(record.recipeInstructions),
     recipeCategory: normalizeRecipeCategory(record.recipeCategory),
   })

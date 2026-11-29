@@ -107,8 +107,10 @@ function App() {
     navigate(session ? '/my-recipes' : '/')
   }
 
-  const handleRecipeAdded = (slug: string) => {
-    navigate(`/recipe/${encodeURIComponent(slug)}`)
+  const handleRecipeAdded = (slug: string, indexingWarning?: string) => {
+    navigate(`/recipe/${encodeURIComponent(slug)}`, {
+      state: indexingWarning ? { indexingWarning } : undefined,
+    })
   }
 
   const navigateToPage = (page: PageKey) => {
