@@ -8,11 +8,15 @@ type GroceryItem = {
   id: string
   name: string
   core_name: string | null
+  source_recipe_name: string | null
   walmart_aisle: string
   sort_order: number
   is_completed: boolean
   created_at: string
 }
+
+type GroceryGrouping = 'aisle' | 'recipe'
+type PageMessage = { text: string; type: 'success' | 'error' }
 
 type IngredientMetadata = {
   core_name: string
@@ -31,12 +35,13 @@ export function GroceryListPage() {
   const [newItem, setNewItem] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState<PageMessage | null>(null)
+  const [grouping, setGrouping] = useState<GroceryGrouping>('aisle')
 
   useEffect(() => {
     const loadItems = async () => {
       setIsLoading(true)
-      setMessage('')
+      setMessage(null)
 
       try {
         const { data: householdData, error: householdError } = await supabase.rpc('get_my_household_id')
@@ -53,7 +58,7 @@ export function GroceryListPage() {
 
         const { data, error } = await supabase
           .from('grocery_items')
-          .select('id, name, core_name, walmart_aisle, sort_order, is_completed, created_at')
+          .select('id, name, core_name, source_recipe_name, walmart_aisle, sort_order, is_completed, created_at')
           .eq('household_id', currentHouseholdId)
           .order('is_completed', { ascending: true })
 
@@ -81,7 +86,7 @@ export function GroceryListPage() {
           }
         }).sort(compareItems))
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : 'Unable to load the grocery list.')
+        setMessage({ text: error instanceof Error ? error.message : 'Unable to load the grocery list.', type: 'error' })
       } finally {
         setIsLoading(false)
       }
@@ -96,13 +101,13 @@ export function GroceryListPage() {
     if (!name || !householdId) return
 
     setIsSaving(true)
-    setMessage('')
+    setMessage(null)
 
     try {
       const { data, error } = await supabase
         .from('grocery_items')
         .insert({ household_id: householdId, name })
-        .select('id, name, core_name, walmart_aisle, sort_order, is_completed, created_at')
+        .select('id, name, core_name, source_recipe_name, walmart_aisle, sort_order, is_completed, created_at')
         .single()
 
       if (error) throw error
@@ -113,21 +118,21 @@ export function GroceryListPage() {
       }].sort(compareItems))
       setNewItem('')
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to add this item.')
+      setMessage({ text: error instanceof Error ? error.message : 'Unable to add this item.', type: 'error' })
     } finally {
       setIsSaving(false)
     }
   }
 
   const handleToggleItem = async (item: GroceryItem) => {
-    setMessage('')
+    setMessage(null)
     const { error } = await supabase
       .from('grocery_items')
       .update({ is_completed: !item.is_completed })
       .eq('id', item.id)
 
     if (error) {
-      setMessage(error.message)
+      setMessage({ text: error.message, type: 'error' })
       return
     }
 
@@ -140,7 +145,7 @@ export function GroceryListPage() {
 
   const handleAisleChange = async (item: GroceryItem, aisle: string) => {
     const sortOrder = groceryAisleSortOrder(aisle)
-    setMessage('')
+    setMessage(null)
     setIsSaving(true)
     try {
       if (item.core_name) {
@@ -172,17 +177,17 @@ export function GroceryListPage() {
           : currentItem)
         .sort(compareItems))
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to update this aisle.')
+      setMessage({ text: error instanceof Error ? error.message : 'Unable to update this aisle.', type: 'error' })
     } finally {
       setIsSaving(false)
     }
   }
 
-  const handleClearCompleted = async () => {
+  const handleClearAll = async () => {
     if (!householdId) return
 
     setIsSaving(true)
-    setMessage('')
+    setMessage(null)
 
     try {
       const { error } = await supabase
@@ -194,49 +199,94 @@ export function GroceryListPage() {
       if (error) throw error
       setItems((current) => current.filter((item) => !item.is_completed))
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to clear completed items.')
+      setMessage({ text: error instanceof Error ? error.message : 'Unable to clear completed items.', type: 'error' })
     } finally {
       setIsSaving(false)
     }
   }
 
+  const handleCompleteCategory = async (categoryItems: GroceryItem[]) => {
+    const itemIds = categoryItems.filter((item) => !item.is_completed).map((item) => item.id)
+    if (!householdId || itemIds.length === 0) return
+
+    setIsSaving(true)
+    setMessage(null)
+
+    try {
+      const { error } = await supabase
+        .from('grocery_items')
+        .update({ is_completed: true })
+        .eq('household_id', householdId)
+        .in('id', itemIds)
+
+      if (error) throw error
+      setItems((current) => current
+        .map((item) => itemIds.includes(item.id) ? { ...item, is_completed: true } : item)
+        .sort(compareItems))
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : 'Unable to complete this category.', type: 'error' })
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleCopyAll = async () => {
+    try {
+      await navigator.clipboard.writeText(items.map((item) => item.name).join('\n'))
+      setMessage({ text: 'Ingredients copied to clipboard.', type: 'success' })
+    } catch (error) {
+      setMessage({
+        text: error instanceof Error ? `Unable to copy ingredients: ${error.message}` : 'Unable to copy ingredients.',
+        type: 'error',
+      })
+    }
+  }
+
   const completedCount = items.filter((item) => item.is_completed).length
   const remainingCount = items.length - completedCount
-  const groupedItems = items.reduce<Array<{ aisle: string; sortOrder: number; completed: boolean; items: GroceryItem[] }>>((groups, item) => {
-    const group = groups.find((candidate) =>
-      candidate.aisle === item.walmart_aisle && candidate.completed === item.is_completed)
+  const groupedItems = Array.from(items.reduce((groups, item) => {
+    const label = grouping === 'aisle'
+      ? item.walmart_aisle
+      : item.source_recipe_name || 'Other items'
+    const key = `${item.is_completed}-${label}`
+    const group = groups.get(key)
     if (group) {
       group.items.push(item)
     } else {
-      groups.push({
-        aisle: item.walmart_aisle,
+      groups.set(key, {
+        label,
         sortOrder: item.sort_order,
         completed: item.is_completed,
         items: [item],
       })
     }
     return groups
-  }, []).sort((first, second) => Number(first.completed) - Number(second.completed)
-    || first.sortOrder - second.sortOrder
-    || first.aisle.localeCompare(second.aisle))
+  }, new Map<string, { label: string; sortOrder: number; completed: boolean; items: GroceryItem[] }>())
+    .values()).sort((first, second) => Number(first.completed) - Number(second.completed)
+      || (grouping === 'aisle'
+        ? first.sortOrder - second.sortOrder || first.label.localeCompare(second.label)
+        : first.label.localeCompare(second.label)))
 
   return (
     <section className="page-card grocery-page">
-      {message ? <Toast message={message} type="error" onDismiss={() => setMessage('')} /> : null}
+      {message ? <Toast message={message.text} type={message.type} onDismiss={() => setMessage(null)} /> : null}
       <div className="page-header grocery-header">
         <div>
           <div className="eyebrow">Household</div>
           <h2>Grocery list</h2>
           <p className="grocery-count">{remainingCount} {remainingCount === 1 ? 'item' : 'items'} to get</p>
         </div>
-        <button
-          type="button"
-          className="grocery-clear-button"
-          onClick={handleClearCompleted}
-          disabled={completedCount === 0 || isSaving}
-        >
-          Clear completed{completedCount > 0 ? ` (${completedCount})` : ''}
-        </button>
+        <div className="grocery-header-actions">
+          <button
+            type="button"
+            className="grocery-clear-button"
+            onClick={() => void handleClearAll()}
+            disabled={completedCount === 0 || isSaving}
+            aria-label={`Clear all completed items${completedCount > 0 ? ` (${completedCount})` : ''}`}
+          >
+            Clear all{completedCount > 0 ? ` (${completedCount})` : ''}
+          </button>
+        </div>
       </div>
 
       <form className="grocery-add-form" onSubmit={handleAddItem}>
@@ -255,6 +305,28 @@ export function GroceryListPage() {
         </button>
       </form>
 
+      {items.length > 0 ? (
+        <div className="grocery-toolbar">
+          <label className="grocery-group-control" htmlFor="grocery-grouping">
+            <span>Categorize by</span>
+            <select
+              id="grocery-grouping"
+              className="grocery-group-select"
+              value={grouping}
+              onChange={(event) => setGrouping(event.target.value as GroceryGrouping)}
+            >
+              <option value="aisle">Shopping aisle</option>
+              <option value="recipe">Recipe</option>
+            </select>
+          </label>
+          <div className="grocery-list-actions">
+            <button type="button" className="grocery-action-button" onClick={() => void handleCopyAll()}>
+              Copy all ingredients
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {isLoading ? (
         <p className="grocery-empty-state">Loading your household list…</p>
       ) : !householdId ? (
@@ -263,9 +335,20 @@ export function GroceryListPage() {
         <p className="grocery-empty-state">Your list is empty. Add the first item above.</p>
       ) : (
         groupedItems.map((group) => (
-          <section className="grocery-aisle-group" key={`${group.completed}-${group.aisle}`}>
+          <section className="grocery-aisle-group" key={`${group.completed}-${group.label}`}>
             <h3 className="grocery-aisle-heading">
-              {group.completed ? `Completed · ${group.aisle}` : group.aisle}
+              <span>{group.completed ? `Completed · ${group.label}` : group.label}</span>
+              {!group.completed ? (
+                <button
+                  type="button"
+                  className="grocery-category-complete-button"
+                  onClick={() => void handleCompleteCategory(group.items)}
+                  disabled={isSaving}
+                  aria-label={`Complete all items in ${group.label}`}
+                >
+                  Complete all
+                </button>
+              ) : null}
             </h3>
             <ul className="grocery-items">
               {group.items.map((item) => (
@@ -275,6 +358,7 @@ export function GroceryListPage() {
                       type="checkbox"
                       checked={item.is_completed}
                       onChange={() => void handleToggleItem(item)}
+                      disabled={isSaving}
                       aria-label={`${item.is_completed ? 'Mark' : 'Complete'} ${item.name}`}
                     />
                     <span>{item.name}</span>

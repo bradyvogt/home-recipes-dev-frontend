@@ -265,6 +265,13 @@
   margin-bottom: 6px;
 }
 
+.grocery-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .grocery-count {
   margin: 0;
   color: #716057;
@@ -308,6 +315,8 @@
 .grocery-add-form input:focus-visible,
 .grocery-item input:focus-visible,
 .grocery-aisle-select:focus-visible,
+.grocery-group-select:focus-visible,
+.grocery-category-complete-button:focus-visible,
 .grocery-clear-button:focus-visible {
   outline: 3px solid rgba(216, 97, 45, 0.3);
   outline-offset: 2px;
@@ -315,6 +324,52 @@
 
 .grocery-add-form .primary-button {
   border-radius: 8px;
+}
+
+.grocery-toolbar,
+.grocery-list-actions,
+.grocery-group-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.grocery-toolbar {
+  justify-content: space-between;
+  margin: 0 0 18px;
+}
+
+.grocery-action-button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #dfcbb8;
+  border-radius: 8px;
+  background: #fff;
+  color: #5b4b42;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.grocery-group-control {
+  color: #5b4b42;
+  font-weight: 650;
+}
+
+.grocery-group-select {
+  min-height: 40px;
+  padding: 0 32px 0 12px;
+  border: 1px solid #dfcbb8;
+  border-radius: 8px;
+  background: #fff;
+  color: #5b4b42;
+  font: inherit;
+}
+
+.grocery-action-button:disabled {
+  color: #9c9189;
+  cursor: not-allowed;
 }
 
 .grocery-items {
@@ -328,12 +383,42 @@
 }
 
 .grocery-aisle-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin: 14px 0 0;
   padding-bottom: 6px;
   color: #716057;
   font-size: 0.9rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.grocery-category-complete-button {
+  min-height: 30px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #a76a46;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.grocery-category-complete-button:hover:not(:disabled) {
+  border-color: #eee0d3;
+  background: #fffaf5;
+}
+
+.grocery-category-complete-button:disabled {
+  color: #9c9189;
+  cursor: not-allowed;
 }
 
 .grocery-item {
@@ -387,6 +472,33 @@
 .grocery-message {
   margin: 16px 0 0;
   color: #716057;
+}
+
+@media (max-width: 640px) {
+  .grocery-toolbar {
+    align-items: stretch;
+  }
+
+  .grocery-header-actions {
+    width: 100%;
+  }
+
+  .grocery-header-actions button {
+    flex: 1 1 auto;
+  }
+
+  .grocery-group-control {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .grocery-list-actions {
+    width: 100%;
+  }
+
+  .grocery-list-actions button {
+    flex: 1 1 auto;
+  }
 }
 
 .grocery-message {

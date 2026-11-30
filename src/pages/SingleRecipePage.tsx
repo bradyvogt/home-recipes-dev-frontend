@@ -305,6 +305,7 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
           household_id: householdId,
           name: recipeIngredientRaw(ingredient),
           core_name: recipeIngredientCoreName(ingredient),
+          source_recipe_name: recipe?.name ?? null,
         })))
 
       if (error) throw error
