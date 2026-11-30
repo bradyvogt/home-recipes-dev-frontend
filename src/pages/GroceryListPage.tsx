@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { Toast } from '../components/Toast'
@@ -37,6 +37,33 @@ export function GroceryListPage() {
   const [isSaving, setIsSaving] = useState(false)
   const [message, setMessage] = useState<PageMessage | null>(null)
   const [grouping, setGrouping] = useState<GroceryGrouping>('aisle')
+  const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false)
+  const [showAisleSelectors, setShowAisleSelectors] = useState(false)
+  const actionsMenuRef = useRef<HTMLDivElement>(null)
+  const actionsMenuButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!isActionsMenuOpen) return
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !actionsMenuRef.current?.contains(event.target)) {
+        setIsActionsMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsActionsMenuOpen(false)
+        actionsMenuButtonRef.current?.focus()
+      }
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isActionsMenuOpen])
 
   useEffect(() => {
     const loadItems = async () => {
@@ -183,7 +210,7 @@ export function GroceryListPage() {
     }
   }
 
-  const handleClearAll = async () => {
+  const handleClearCompleted = async () => {
     if (!householdId) return
 
     setIsSaving(true)
@@ -200,6 +227,28 @@ export function GroceryListPage() {
       setItems((current) => current.filter((item) => !item.is_completed))
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : 'Unable to clear completed items.', type: 'error' })
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleClearWholeList = async () => {
+    if (!householdId || items.length === 0 || !window.confirm('Clear every item from your grocery list?')) return
+
+    setIsSaving(true)
+    setMessage(null)
+
+    try {
+      const { error } = await supabase
+        .from('grocery_items')
+        .delete()
+        .eq('household_id', householdId)
+
+      if (error) throw error
+      setItems([])
+      setMessage({ text: 'Grocery list cleared.', type: 'success' })
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : 'Unable to clear the grocery list.', type: 'error' })
     } finally {
       setIsSaving(false)
     }
@@ -280,12 +329,57 @@ export function GroceryListPage() {
           <button
             type="button"
             className="grocery-clear-button"
-            onClick={() => void handleClearAll()}
+            onClick={() => void handleClearCompleted()}
             disabled={completedCount === 0 || isSaving}
-            aria-label={`Clear all completed items${completedCount > 0 ? ` (${completedCount})` : ''}`}
           >
-            Clear all{completedCount > 0 ? ` (${completedCount})` : ''}
+            Clear completed{completedCount > 0 ? ` (${completedCount})` : ''}
           </button>
+          <div className="grocery-more-menu" ref={actionsMenuRef}>
+            <button
+              type="button"
+              className="grocery-more-menu-button"
+              ref={actionsMenuButtonRef}
+              aria-label="More grocery list actions"
+              aria-expanded={isActionsMenuOpen}
+              aria-controls="grocery-actions-menu"
+              onClick={() => setIsActionsMenuOpen((isOpen) => !isOpen)}
+            >
+              <span aria-hidden="true">⋯</span>
+            </button>
+            {isActionsMenuOpen ? (
+              <div id="grocery-actions-menu" className="grocery-actions-menu">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsActionsMenuOpen(false)
+                    void handleCopyAll()
+                  }}
+                  disabled={items.length === 0}
+                >
+                  Copy all ingredients
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsActionsMenuOpen(false)
+                    void handleClearWholeList()
+                  }}
+                  disabled={items.length === 0 || isSaving}
+                >
+                  Clear whole list
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAisleSelectors((show) => !show)
+                    setIsActionsMenuOpen(false)
+                  }}
+                >
+                  {showAisleSelectors ? 'Hide' : 'Show'} category selection dropdowns
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -307,21 +401,20 @@ export function GroceryListPage() {
 
       {items.length > 0 ? (
         <div className="grocery-toolbar">
-          <label className="grocery-group-control" htmlFor="grocery-grouping">
-            <span>Categorize by</span>
-            <select
-              id="grocery-grouping"
-              className="grocery-group-select"
-              value={grouping}
-              onChange={(event) => setGrouping(event.target.value as GroceryGrouping)}
+          <div className="grocery-view-switch" role="group" aria-label="Categorize grocery list by">
+            <button
+              type="button"
+              aria-pressed={grouping === 'aisle'}
+              onClick={() => setGrouping('aisle')}
             >
-              <option value="aisle">Shopping aisle</option>
-              <option value="recipe">Recipe</option>
-            </select>
-          </label>
-          <div className="grocery-list-actions">
-            <button type="button" className="grocery-action-button" onClick={() => void handleCopyAll()}>
-              Copy all ingredients
+              Shopping aisle
+            </button>
+            <button
+              type="button"
+              aria-pressed={grouping === 'recipe'}
+              onClick={() => setGrouping('recipe')}
+            >
+              Recipe
             </button>
           </div>
         </div>
@@ -363,17 +456,19 @@ export function GroceryListPage() {
                     />
                     <span>{item.name}</span>
                   </label>
-                  <select
-                    className="grocery-aisle-select"
-                    aria-label={`Aisle for ${item.name}`}
-                    value={item.walmart_aisle}
-                    onChange={(event) => void handleAisleChange(item, event.target.value)}
-                    disabled={isSaving}
-                  >
-                    {GROCERY_AISLES.map((aisle) => (
-                      <option key={aisle.name} value={aisle.name}>{aisle.name}</option>
-                    ))}
-                  </select>
+                  {showAisleSelectors ? (
+                    <select
+                      className="grocery-aisle-select"
+                      aria-label={`Aisle for ${item.name}`}
+                      value={item.walmart_aisle}
+                      onChange={(event) => void handleAisleChange(item, event.target.value)}
+                      disabled={isSaving}
+                    >
+                      {GROCERY_AISLES.map((aisle) => (
+                        <option key={aisle.name} value={aisle.name}>{aisle.name}</option>
+                      ))}
+                    </select>
+                  ) : null}
                 </li>
               ))}
             </ul>
