@@ -14,7 +14,6 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Toast } from '../components/Toast'
 import { indexRecipeIngredients } from '../lib/ingredientIndex'
-import { createSharePreviewUrl } from '../lib/shareLinks'
 
 type RecipeRecord = {
   id: string
@@ -238,7 +237,7 @@ export function SingleRecipePage({ slug, session }: SingleRecipePageProps) {
   }
 
   const shareCurrentRecipe = async () => {
-    const url = createSharePreviewUrl('recipe', recipeMeta?.slug ?? slug)
+    const url = window.location.href
 
     try {
       if (navigator.clipboard?.writeText) {

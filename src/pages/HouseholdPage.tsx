@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { createPath, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { Toast } from '../components/Toast'
-import { createSharePreviewUrl } from '../lib/shareLinks'
 
 type HouseholdRecord = {
   id: string
@@ -38,7 +37,11 @@ function HouseholdPageContent() {
   const [copiedField, setCopiedField] = useState<'code' | 'link' | null>(null)
 
   const inviteLink = household
-    ? createSharePreviewUrl('invite', household.invite_code)
+    ? (() => {
+      const inviteUrl = new URL(import.meta.env.BASE_URL, window.location.origin)
+      inviteUrl.hash = createPath({ pathname: '/household', search: `?code=${encodeURIComponent(household.invite_code)}` })
+      return inviteUrl.toString()
+    })()
     : ''
 
   const clearSwitchPrompt = () => {

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { durationInMinutes, normalizeStoredRecipe, recipeIngredientRaw } from '../lib/recipeSchema'
-import { Link } from 'react-router-dom'
+import { createPath, Link } from 'react-router-dom'
 import { Toast } from '../components/Toast'
-import { createSharePreviewUrl } from '../lib/shareLinks'
 
 type MyRecipesPageProps = {
   userName: string
@@ -185,7 +184,9 @@ export function MyRecipesPage({ userName, householdId: sharedHouseholdId, isPubl
 
   const shareLink = useMemo(() => {
     if (currentHouseholdId && !isPublic) {
-      return createSharePreviewUrl('recipes', currentHouseholdId)
+      const baseUrl = new URL(import.meta.env.BASE_URL, window.location.origin)
+      baseUrl.hash = createPath({ pathname: '/my-recipes', search: `?code=${encodeURIComponent(currentHouseholdId)}` })
+      return baseUrl.toString()
     }
     return ''
   }, [currentHouseholdId, isPublic])
